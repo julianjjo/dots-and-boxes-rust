@@ -186,6 +186,8 @@ impl Grid {
     }
 
     /// The next undrawn line from another one, for playing with the arrow keys.
+    /// Left and right read the lines like words, row after row and around, so they
+    /// get to every one of them. Up and down go to the closest one that way.
     pub fn step(&self, game: &Game, from: Option<Line>, toward: Vec2) -> Option<Line> {
         let middle = |line: Line| self.line(game, line).iter().sum::<Vec2>() / 2.0;
         let free = (0..game.lines.len()).filter(|&l| game.lines[l].is_none());
@@ -195,17 +197,31 @@ impl Grid {
                 off(a).total_cmp(&off(b))
             });
         };
-        let effort = |line: Line| {
-            let way = middle(line) - middle(from);
-            let ahead = way.dot(toward);
-            let aside = way.perp_dot(toward);
-            // Each arrow goes to one of the four closest lines (right is down
-            // and to the right, and so on), so all of them can be reached.
-            (ahead > 1.0).then_some(ahead + 0.9 * aside.abs() - 0.05 * aside)
+        // Row and column in half boxes, so upright lines have rows of their own.
+        let spot = |line: Line| {
+            let [(row, col), (end_row, end_col)] = game.ends(line);
+            (row + end_row, col + end_col)
         };
-        let ranked = free.filter_map(|line| Some((line, effort(line)?)));
-        let best = ranked.min_by(|a, b| a.1.total_cmp(&b.1));
-        best.map(|(line, _)| line).or(Some(from))
+        let here = spot(from);
+        let next = if toward.x > 0.0 {
+            free.min_by_key(|&line| (spot(line) <= here, spot(line)))
+        } else if toward.x < 0.0 {
+            free.max_by_key(|&line| (spot(line) < here, spot(line)))
+        } else {
+            let ahead = |line: &Line| match toward.y > 0.0 {
+                true => spot(*line).0 < here.0,
+                false => spot(*line).0 > here.0,
+            };
+            free.filter(ahead).min_by_key(|&line| {
+                let (row, col) = spot(line);
+                let rows = row.abs_diff(here.0);
+                // Between two, first the left side of a box and then its top or
+                // bottom. Always the same way would drift across the board.
+                let astray = (col < here.1) == (here.0 % 2 == 1);
+                (rows + col.abs_diff(here.1), rows, astray)
+            })
+        };
+        next.or(Some(from))
     }
 }
 
@@ -514,7 +530,7 @@ fn board(page: &mut Page, table: &Table, focus: Option<Line>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::table::Outcome;
+    use crate::{game::Rng, table::Outcome};
 
     #[test]
     fn pointing_near_a_line_picks_it() {
@@ -535,20 +551,39 @@ mod tests {
 
     #[test]
     fn arrow_keys_reach_every_line() {
-        let game = Game::new(4, 0);
-        let grid = Grid::new(4);
-        let mut reached = vec![grid.step(&game, None, Vec2::X).unwrap()];
-        let mut i = 0;
-        while i < reached.len() {
-            for toward in [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y] {
-                let line = grid.step(&game, Some(reached[i]), toward).unwrap();
-                if !reached.contains(&line) {
+        let mut rng = Rng(1);
+        for n in SIZES {
+            let (mut game, grid) = (Game::new(n, 0), Grid::new(n));
+            // From an empty board to a full one: gaps are where lines get lost.
+            while !game.over() {
+                let free = game.lines.iter().filter(|line| line.is_none()).count();
+                let mut line = grid.step(&game, None, Vec2::X).unwrap();
+                let mut reached = vec![];
+                for _ in 0..free {
+                    assert!(game.lines[line].is_none() && !reached.contains(&line));
                     reached.push(line);
+                    let next = grid.step(&game, Some(line), Vec2::X).unwrap();
+                    assert_eq!(grid.step(&game, Some(next), Vec2::NEG_X), Some(line));
+                    line = next;
                 }
+                game.play(rng.below(game.lines.len()));
             }
-            i += 1;
         }
-        assert_eq!(reached.len(), game.lines.len());
+    }
+
+    #[test]
+    fn up_and_down_go_around_a_box() {
+        let (game, grid) = (Game::new(5, 0), Grid::new(5));
+        let [top, bottom, left, _] = game.sides(12);
+        for (from, toward, to) in [
+            (top, Vec2::NEG_Y, left),
+            (left, Vec2::NEG_Y, bottom),
+            (bottom, Vec2::Y, left),
+            (left, Vec2::Y, top),
+        ] {
+            assert_eq!(grid.step(&game, Some(from), toward), Some(to));
+        }
+        assert_eq!(grid.step(&game, Some(0), Vec2::Y), Some(0), "nothing above");
     }
 
     #[test]

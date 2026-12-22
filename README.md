@@ -51,7 +51,7 @@ Point anywhere near a side of a box and click: the closest line is drawn. Whoeve
 - Classic: close the most boxes.
 - Treasure: some boxes are worth 3 or 5 points, so where you give boxes away matters as much as how many.
 - Blitz: each player has a clock. Run out of time and you lose, whatever the score.
-- Puzzles: the game is half played and you go first. Every puzzle is checked to be winnable, and to be lost if you just take every box on offer. The rival plays perfectly.
+- Puzzles: the game is half played and you go first. Every puzzle is checked to be winnable, but not by just taking every box on offer. The rival plays perfectly.
 
 **Rivals**
 

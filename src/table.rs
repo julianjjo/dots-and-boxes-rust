@@ -4,7 +4,7 @@ use crate::{
     ai::{self, Skill},
     game::{Game, Line, Rng},
 };
-use bevy::prelude::Resource;
+use bevy::{prelude::Resource, utils::Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -81,6 +81,8 @@ pub struct Table {
     pub sounds: Vec<Sound>,
     starter: u8,
     bot_wait: f32,
+    /// Seconds that the bot has just spent choosing, with the game held up.
+    thought: f32,
     rng: Rng,
 }
 
@@ -102,6 +104,7 @@ impl Default for Table {
             sounds: vec![],
             starter: 0,
             bot_wait: 0.0,
+            thought: 0.0,
             rng: Rng::default(),
         }
     }
@@ -152,31 +155,48 @@ impl Table {
         }
     }
 
-    pub fn tick(&mut self, seconds: f32) {
-        if !self.playing || self.outcome.is_some() {
+    /// Lets time pass. It can be a lot at once, when the game was out of sight:
+    /// the bot only takes what it needs of it and the rest is for the person.
+    pub fn tick(&mut self, mut seconds: f32) {
+        // Nobody could play while the bot was choosing, so nobody pays for it.
+        seconds = (seconds - std::mem::take(&mut self.thought)).max(0.0);
+        while self.playing && self.outcome.is_none() {
+            let bot = self.bot_to_move();
+            let spent = match bot {
+                Some(_) => seconds.min(self.bot_wait),
+                None => seconds,
+            };
+            seconds -= spent;
+            self.run_clock(spent);
+            let Some(skill) = bot.filter(|_| self.outcome.is_none()) else {
+                return;
+            };
+            self.bot_wait -= spent;
+            if self.bot_wait > 0.0 {
+                return;
+            }
+            let start = Instant::now();
+            let line = ai::choose(&self.game, skill, &mut self.rng);
+            self.thought += start.elapsed().as_secs_f32();
+            self.draw(line);
+        }
+    }
+
+    fn run_clock(&mut self, seconds: f32) {
+        // The clock starts with the first line, not while reading the board.
+        if self.mode != Mode::Blitz || self.game.history.is_empty() {
             return;
         }
         let turn = self.game.turn as usize;
-        // The clock starts with the first line, not while reading the board.
-        if self.mode == Mode::Blitz && !self.game.history.is_empty() {
-            let before = self.clocks[turn].ceil();
-            self.clocks[turn] = (self.clocks[turn] - seconds).max(0.0);
-            if self.clocks[turn] == 0.0 {
-                return self.finish(Outcome {
-                    winner: Some(1 - self.game.turn),
-                    on_time: true,
-                });
-            }
-            if self.clocks[turn].ceil() < before && before <= 10.0 && self.waiting_for_person() {
-                self.sounds.push(Sound::Tick);
-            }
-        }
-        if let Some(skill) = self.bot_to_move() {
-            self.bot_wait -= seconds;
-            if self.bot_wait <= 0.0 {
-                let line = ai::choose(&self.game, skill, &mut self.rng);
-                self.draw(line);
-            }
+        let before = self.clocks[turn].ceil();
+        self.clocks[turn] = (self.clocks[turn] - seconds).max(0.0);
+        if self.clocks[turn] == 0.0 {
+            self.finish(Outcome {
+                winner: Some(1 - self.game.turn),
+                on_time: true,
+            });
+        } else if self.clocks[turn].ceil() < before && before <= 10.0 && self.waiting_for_person() {
+            self.sounds.push(Sound::Tick);
         }
     }
 
@@ -252,8 +272,16 @@ impl Table {
                 break;
             }
         }
-        self.outcome = None;
-        self.streak = 0;
+        if let Some(winner) = self.outcome.take().and_then(|o| o.winner) {
+            self.wins[winner as usize] -= 1;
+        }
+        // The boxes that the player in turn had closed just before, if any.
+        let mut before = self.game.clone();
+        while before.history.last().map(|h| h.1) == Some(self.game.turn) {
+            before.undo();
+        }
+        let closed = |game: &Game| game.owner.iter().flatten().count();
+        self.streak = closed(&self.game) - closed(&before);
         self.hint = None;
     }
 
@@ -347,6 +375,61 @@ mod tests {
         };
         assert_eq!(table.outcome, Some(expected));
         assert_eq!(table.wins, [1, 0]);
+    }
+
+    #[test]
+    fn undo_goes_back_to_the_run_before() {
+        let mut table = table(Mode::Classic, None);
+        let [first, second] = [0, 1].map(|cell| table.game.sides(cell));
+        let mut lines = first.to_vec();
+        lines.extend(second.iter().filter(|line| !first.contains(line)));
+        // Leaves the last side of each box for the end.
+        let last = [lines.remove(3), lines.pop().unwrap()];
+        for line in lines.into_iter().chain(last) {
+            table.act(Action::Draw(line), 0);
+        }
+        assert_eq!(table.streak, table.game.owner.iter().flatten().count());
+        assert_eq!(table.streak, 2);
+        table.act(Action::Undo, 0);
+        assert_eq!(table.streak, 1);
+        table.act(Action::Undo, 0);
+        assert_eq!(table.streak, 0);
+    }
+
+    #[test]
+    fn solving_a_puzzle_twice_counts_once() {
+        let mut table = table(Mode::Puzzles, None);
+        play_out(&mut table);
+        table.act(Action::Undo, 0);
+        assert_eq!((table.outcome, table.wins), (None, [0, 0]));
+        play_out(&mut table);
+        assert_eq!(table.wins, [1, 0]);
+    }
+
+    #[test]
+    fn a_long_absence_is_charged_to_the_person() {
+        let mut table = table(Mode::Blitz, Some(Skill::Normal));
+        table.act(Action::Draw(0), 0);
+        let [yours, bots] = table.clocks;
+        table.tick(5.0);
+        assert!(table.waiting_for_person() && table.game.history.len() == 2);
+        assert!((table.clocks[0] - (yours - 5.0 + BOT_PAUSE)).abs() < 0.01);
+        assert!((table.clocks[1] - (bots - BOT_PAUSE)).abs() < 0.01);
+        table.tick(500.0);
+        assert_eq!(table.outcome.unwrap().winner, Some(1));
+    }
+
+    #[test]
+    fn nobody_pays_for_the_bots_thinking() {
+        let mut table = table(Mode::Blitz, Some(Skill::Hard));
+        table.act(Action::Draw(0), 0);
+        table.tick(BOT_PAUSE);
+        assert!(table.waiting_for_person() && table.thought > 0.0);
+        let before = table.clocks[0];
+        table.thought = 0.3;
+        table.tick(0.3 + 1.0);
+        table.tick(1.0);
+        assert!((table.clocks[0] - (before - 2.0)).abs() < 0.01);
     }
 
     #[test]

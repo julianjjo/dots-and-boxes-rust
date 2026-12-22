@@ -5,7 +5,7 @@
 //! usually loses. `Net::solve` plays that phase perfectly.
 
 use crate::game::{Game, Line, Rng, NOBODY};
-use bevy::utils::HashMap;
+use bevy::utils::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Skill {
@@ -80,7 +80,8 @@ pub fn puzzle(level: usize) -> Game {
         if net.solve(drawn, &mut { BUDGET }).is_none_or(|v| v <= 0) {
             continue;
         }
-        if (0..8).any(|_| net.greed_wins(drawn, &mut rng)) {
+        if net.greed_wins(drawn, false, 0, &mut { BUDGET }, &mut HashSet::default()) != Some(false)
+        {
             continue;
         }
         for line in 0..game.lines.len() {
@@ -345,23 +346,49 @@ impl Net {
         }
     }
 
-    /// Whether taking everything on offer is enough to win against perfect play.
-    fn greed_wins(&mut self, mut drawn: u128, rng: &mut Rng) -> bool {
-        let (mut ahead, mut side) = (0, 1);
-        while self.free(drawn).next().is_some() {
-            let line = if side == 1 {
-                self.natural_move(drawn, false, rng)
-            } else {
-                self.best_move(drawn, rng)
-            };
+    /// Whether someone who is `ahead` by some points and takes every box on offer
+    /// can win against a perfect `rival`, who may be the one in turn, however
+    /// well they choose the other lines. `None` when it takes too long to tell.
+    fn greed_wins(
+        &mut self,
+        drawn: u128,
+        rival: bool,
+        ahead: i32,
+        budget: &mut usize,
+        lost: &mut HashSet<(u128, bool, i32)>,
+    ) -> Option<bool> {
+        let side = if rival { -1 } else { 1 };
+        let best = self.solve(drawn, budget)?;
+        // Usually not even perfect play would do any more.
+        if ahead + side * best <= 0 || lost.contains(&(drawn, rival, ahead)) {
+            return Some(false);
+        }
+        let mut lines: Vec<Line> = self.free(drawn).collect();
+        if lines.is_empty() {
+            return Some(true);
+        }
+        if rival {
+            // It plays any of its best moves, so all of them have to hold.
+            lines = self.moves(drawn);
+            let worth: Option<Vec<i32>> = lines
+                .iter()
+                .map(|&line| self.solve_move(drawn, line, budget))
+                .collect();
+            let mut worth = worth?.into_iter();
+            lines.retain(|_| worth.next() == Some(best));
+        } else if let Some(&line) = lines.iter().find(|&&l| self.gain(drawn, l) > 0) {
+            lines = vec![line];
+        }
+        for line in lines {
             let gain = self.gain(drawn, line);
-            drawn |= 1 << line;
-            ahead += side * gain;
-            if gain == 0 {
-                side = -side;
+            let turn = if gain > 0 { rival } else { !rival };
+            let ahead = ahead + side * gain;
+            if self.greed_wins(drawn | 1 << line, turn, ahead, budget, lost)? {
+                return Some(true);
             }
         }
-        ahead > 0
+        lost.insert((drawn, rival, ahead));
+        Some(false)
     }
 }
 
@@ -462,6 +489,27 @@ mod tests {
                 played.play(line);
             }
             assert!(played.score(0) > played.score(1), "level {level}");
+            // Take every box and try all kinds of other lines: never a win.
+            for _ in 0..60 {
+                let mut played = game.clone();
+                while !played.over() {
+                    let line = if played.turn == 1 {
+                        choose(&played, Skill::Hard, &mut rng)
+                    } else if rng.below(2) == 0 {
+                        choose(&played, Skill::Normal, &mut rng)
+                    } else {
+                        let (net, drawn) = (Net::new(&played), played.mask());
+                        let free: Vec<_> = net.free(drawn).collect();
+                        let take = free.iter().find(|&&l| net.gain(drawn, l) > 0);
+                        take.copied().unwrap_or_else(|| pick(&free, &mut rng))
+                    };
+                    played.play(line);
+                }
+                assert!(
+                    played.score(0) <= played.score(1),
+                    "greed won level {level}"
+                );
+            }
         }
     }
 }
