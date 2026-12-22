@@ -1,7 +1,9 @@
 
 # Dots and Boxes
 
-Dots and Boxes is a digital implementation of the classic pen-and-paper game. This project is built using the Bevy engine and features interactive gameplay where two players can take turns to draw lines and earn points by completing boxes.
+Dots and Boxes is a digital implementation of the classic pen-and-paper game. Play against three bots or a friend, on a sheet of squared paper. Built with the Bevy engine.
+
+![A game of Treasure against the hard bot](screenshot.png)
 
 ## Table of Contents
 
@@ -10,8 +12,7 @@ Dots and Boxes is a digital implementation of the classic pen-and-paper game. Th
   - [Installation](#installation)
   - [Usage](#usage)
   - [Features](#features)
-  - [Dependencies](#dependencies)
-  - [Configuration](#configuration)
+  - [Code](#code)
   - [Running Tests](#running-tests)
   - [Contributors](#contributors)
   - [License](#license)
@@ -29,40 +30,56 @@ To set up this project locally, you will need to have Rust and Cargo installed o
 
 ## Usage
 
-To run the game, use the following command after installation:
-
 `cargo run`
 
-The game window should open, and you can start playing by clicking on the grid lines to form boxes.
+Point anywhere near a side of a box and click: the closest line is drawn. Whoever draws the last side of a box keeps it and has to draw again. The most points wins.
+
+| Key | Action |
+| --- | --- |
+| Arrows, then Space or Enter | Move around the board and draw a line |
+| U or Z | Undo your last line (not in Blitz) |
+| H | Hint: marks the best line |
+| R | Restart, or rematch when the game is over |
+| M | Sound on or off |
+| Esc | Back to the menu |
+| 1, 2, 3 and Enter | Change the mode, rival and board in the menu, and play |
 
 ## Features
 
-- Interactive grid-based gameplay.
-- Turn-based mechanics for two players.
-- Score tracking and display.
-- Customizable grid size and line colors.
+**Modes**
 
-## Dependencies
+- Classic: close the most boxes.
+- Treasure: some boxes are worth 3 or 5 points, so where you give boxes away matters as much as how many.
+- Blitz: each player has a clock. Run out of time and you lose, whatever the score.
+- Puzzles: the game is half played and you go first. Every puzzle is checked to be winnable, but not by just taking every box on offer. The rival plays perfectly.
 
-This project relies on the following Rust crates:
+**Rivals**
 
-- `bevy`: A modern game engine built in Rust.
-- `bevy_mod_picking`: A plugin for mouse-based interaction within Bevy games.
+- Easy takes most of the boxes it sees and otherwise draws anywhere.
+- Normal takes every box and avoids giving any away.
+- Hard plans ahead, and plays the end of the game perfectly once it is close enough to calculate.
+- Friend: two people on the same computer.
 
-Make sure these dependencies are correctly listed in your `Cargo.toml` file.
+Boards go from 3x3 to 7x7. Players take turns starting each rematch.
 
-## Configuration
+## Code
 
-You can adjust the game settings such as grid size and line width by modifying the constants at the beginning of the main source file:
+| File | What is in it |
+| --- | --- |
+| `src/game.rs` | The rules, without Bevy |
+| `src/ai.rs` | Bots, hints and the puzzle generator |
+| `src/table.rs` | A match: modes, clocks, turns and results |
+| `src/view.rs` | What the page looks like for a given state |
+| `src/ink.rs` | Pen strokes: shapes, lettering and animation |
+| `src/sound.rs` | Sounds, synthesized at startup |
 
-``const GRID_SIZE: f32 = 6.0;
-const WIDTH: f32 = 10.0;``
+The only dependency is [Bevy](https://bevyengine.org) 0.13. There are no asset files.
 
 ## Running Tests
 
-This project includes tests for game functionality and utilities. Run the tests using:
-
 `cargo test`
+
+The tests check the hard bot's endgame against brute force, that each bot beats the one below it, and that the puzzles can be solved.
 
 ## Contributors
 
