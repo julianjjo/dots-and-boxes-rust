@@ -4,6 +4,10 @@ on:
   push:
     tags:
       - '*'
+  # Builds everything, without releasing it, when this file changes.
+  pull_request:
+    paths:
+      - .github/workflows/release.yaml
 
 permissions: write-all
 
@@ -11,7 +15,8 @@ env:
   # update with the name of the main binary
   binary: dots-and-boxes
   add_binaries_to_github_release: true
-  itch_target: <itch.io-julianjjo>/<dots-and-boxes>
+  # set to <itch.io user>/<game> to upload there too
+  itch_target: ''
 
   # Before enabling LFS, please take a look at GitHub's documentation for costs and quota limits:
   # https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-storage-and-bandwidth-usage
@@ -25,8 +30,6 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: olegtarasov/get-tag@v2.1.2
-        id: get_version
       - uses: actions/checkout@v4
         with:
           lfs: ${{ env.use_git_lfs }}
@@ -34,8 +37,12 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - name: install wasm-bindgen-cli
+        # It only works with the exact version that the game is built with.
         run: |
-          cargo install wasm-bindgen-cli
+          version=$(cargo pkgid wasm-bindgen | sed 's/.*@//')
+          name=wasm-bindgen-$version-x86_64-unknown-linux-musl
+          curl -fsSL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/$name.tar.gz | tar xz
+          echo "$PWD/$name" >> $GITHUB_PATH
 
       - name: Build
         run: |
@@ -52,19 +59,19 @@ jobs:
           zip --recurse-paths ../${{ env.binary }}.zip .
 
       - name: Upload binaries to artifacts
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v7
         with:
           path: ${{ env.binary }}.zip
           name: wasm
           retention-days: 1
 
       - name: Upload binaries to release
-        if: ${{ env.add_binaries_to_github_release == 'true' }}
+        if: ${{ env.add_binaries_to_github_release == 'true' && github.ref_type == 'tag' }}
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           file: ${{ env.binary }}.zip
-          asset_name: ${{ env.binary }}-wasm-${{ steps.get_version.outputs.tag }}.zip
+          asset_name: ${{ env.binary }}-wasm-${{ github.ref_name }}.zip
           tag: ${{ github.ref }}
           overwrite: true
 
@@ -73,8 +80,6 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: olegtarasov/get-tag@v2.1.2
-        id: get_version
       - uses: actions/checkout@v4
         with:
           lfs: ${{ env.use_git_lfs }}
@@ -101,19 +106,19 @@ jobs:
           zip --recurse-paths ../${{ env.binary }}.zip .
 
       - name: Upload binaries to artifacts
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v7
         with:
           path: ${{ env.binary }}.zip
           name: linux
           retention-days: 1
 
       - name: Upload binaries to release
-        if: ${{ env.add_binaries_to_github_release == 'true' }}
+        if: ${{ env.add_binaries_to_github_release == 'true' && github.ref_type == 'tag' }}
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           file: ${{ env.binary }}.zip
-          asset_name: ${{ env.binary }}-linux-${{ steps.get_version.outputs.tag }}.zip
+          asset_name: ${{ env.binary }}-linux-${{ github.ref_name }}.zip
           tag: ${{ github.ref }}
           overwrite: true
 
@@ -122,8 +127,6 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - uses: olegtarasov/get-tag@v2.1.2
-        id: get_version
       - uses: actions/checkout@v4
         with:
           lfs: ${{ env.use_git_lfs }}
@@ -147,19 +150,19 @@ jobs:
           Compress-Archive -Path windows/* -DestinationPath ${{ env.binary }}.zip
 
       - name: Upload binaries to artifacts
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v7
         with:
           path: ${{ env.binary }}.zip
           name: windows
           retention-days: 1
 
       - name: Upload binaries to release
-        if: ${{ env.add_binaries_to_github_release == 'true' }}
+        if: ${{ env.add_binaries_to_github_release == 'true' && github.ref_type == 'tag' }}
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           file: ${{ env.binary }}.zip
-          asset_name: ${{ env.binary }}-windows-${{ steps.get_version.outputs.tag }}.zip
+          asset_name: ${{ env.binary }}-windows-${{ github.ref_name }}.zip
           tag: ${{ github.ref }}
           overwrite: true
 
@@ -168,8 +171,6 @@ jobs:
     runs-on: macOS-latest
 
     steps:
-      - uses: olegtarasov/get-tag@v2.1.2
-        id: get_version
       - uses: actions/checkout@v4
         with:
           lfs: ${{ env.use_git_lfs }}
@@ -193,19 +194,19 @@ jobs:
           hdiutil create -fs HFS+ -volname "${{ env.binary }}" -srcfolder ${{ env.binary }}.app ${{ env.binary }}-macOS-intel.dmg
 
       - name: Upload binaries to artifacts
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v7
         with:
           path: ${{ env.binary }}-macOS-intel.dmg
           name: macOS-intel
           retention-days: 1
 
       - name: Upload binaries to release
-        if: ${{ env.add_binaries_to_github_release == 'true' }}
+        if: ${{ env.add_binaries_to_github_release == 'true' && github.ref_type == 'tag' }}
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           file:  ${{ env.binary }}-macOS-intel.dmg
-          asset_name: ${{ env.binary }}-macOS-intel-${{ steps.get_version.outputs.tag }}.dmg
+          asset_name: ${{ env.binary }}-macOS-intel-${{ github.ref_name }}.dmg
           tag: ${{ github.ref }}
           overwrite: true
 
@@ -214,8 +215,6 @@ jobs:
     runs-on: macOS-latest
 
     steps:
-      - uses: olegtarasov/get-tag@v2.1.2
-        id: get_version
       - uses: actions/checkout@v4
         with:
           lfs: ${{ env.use_git_lfs }}
@@ -239,19 +238,19 @@ jobs:
           hdiutil create -fs HFS+ -volname "${{ env.binary }}-macOS-apple-silicon" -srcfolder ${{ env.binary }}.app ${{ env.binary }}-macOS-apple-silicon.dmg
 
       - name: Upload binaries to artifacts
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v7
         with:
           path: ${{ env.binary }}-macOS-apple-silicon.dmg
           name: macOS-apple-silicon
           retention-days: 1
 
       - name: Upload binaries to release
-        if: ${{ env.add_binaries_to_github_release == 'true' }}
+        if: ${{ env.add_binaries_to_github_release == 'true' && github.ref_type == 'tag' }}
         uses: svenstaro/upload-release-action@v2
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
           file: ${{ env.binary }}-macOS-apple-silicon.dmg
-          asset_name: ${{ env.binary }}-macOS-apple-silicon-${{ steps.get_version.outputs.tag }}.dmg
+          asset_name: ${{ env.binary }}-macOS-apple-silicon-${{ github.ref_name }}.dmg
           tag: ${{ github.ref }}
           overwrite: true
 
@@ -281,7 +280,7 @@ jobs:
 
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v3
+        uses: actions/download-artifact@v8
         with:
           path: ./builds
 
@@ -291,8 +290,6 @@ jobs:
           unzip butler.zip
           chmod +x butler
           ./butler -V
-      - uses: olegtarasov/get-tag@v2.1.2
-        id: get_version
       - name: Upload to itch.io
         env:
           BUTLER_API_KEY: ${{ secrets.BUTLER_CREDENTIALS }}
@@ -300,7 +297,7 @@ jobs:
           for channel in $(ls builds); do
             ./butler push \
                 --fix-permissions \
-                --userversion="${{ steps.get_version.outputs.tag }}" \
+                --userversion="${{ github.ref_name }}" \
                 builds/$channel/* \
                 ${{ env.itch_target }}:$channel
           done
